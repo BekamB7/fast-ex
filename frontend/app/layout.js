@@ -14,6 +14,26 @@ const inter = Inter({
 export const metadata = {
   title: "Fast-Ex - Exam Platform",
   description: "Fast and secure online exam platform",
+  applicationName: "Fast-Ex",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Fast-Ex",
+  },
+  icons: {
+    icon: [
+      { url: "/icon/icon-192x192.jpg", sizes: "192x192", type: "image/jpeg" },
+      { url: "/icon/icon-512x512.jpg", sizes: "512x512", type: "image/jpeg" },
+    ],
+    apple: "/icon/icon-192x192.jpg",
+  },
+};
+
+export const viewport = {
+  themeColor: "#4f46e5",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }) {

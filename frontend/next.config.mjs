@@ -1,15 +1,22 @@
+import withSerwist from "@serwist/next";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  // Add this to handle hydration issues
-  experimental: {
-    // This can help with hydration mismatches
-  },
   compiler: {
-    // Remove console.log in production
-    removeConsole: process.env.NODE_ENV === 'production',
+    removeConsole: process.env.NODE_ENV === "production",
   },
-   allowedDevOrigins: ['192.168.0.100', 'localhost:3000' ,'https://fast-ex.loca.lt'],
+  allowedDevOrigins: [
+    "192.168.0.100",
+    "localhost:3000",
+    "https://fast-ex.loca.lt",
+  ],
 };
 
-export default nextConfig;
+const withPWA = withSerwist({
+  swSrc: "app/sw.ts",
+  swDest: "public/sw.js",
+  disable: process.env.NODE_ENV === "development",
+});
+
+export default withPWA(nextConfig);
