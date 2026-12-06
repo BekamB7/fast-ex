@@ -20,7 +20,7 @@ export function MobileBottomNav() {
   }
 
   return (
-    <nav className="public-mobile-nav" aria-label="Mobile site navigation">
+    <nav className="public-mobile-nav safe-bottom" aria-label="Mobile site navigation">
       {navItems.map(({ name, icon: Icon, path }) => {
         const isActive = pathname === path
 

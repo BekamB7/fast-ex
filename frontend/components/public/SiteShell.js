@@ -17,8 +17,8 @@ export default function SiteShell({ children }) {
   }
 
   return (
-    <div className="site-shell">
-      <header className="site-header container">
+    <div className="site-shell app-shell">
+      <header className="site-header container safe-top">
         <Link href="/" className="site-brand flex items-center gap-2 font-bold tracking-tight">
           <span className="site-brand-mark flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-white shadow-sm">
             <GraduationCap className="h-5 w-5" />
@@ -46,7 +46,7 @@ export default function SiteShell({ children }) {
         </div>
       </header>
 
-      <main className="site-main">{children}</main>
+      <main className="site-main flex-1">{children}</main>
       <MobileBottomNav />
     </div>
   )
