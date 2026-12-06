@@ -94,7 +94,7 @@ model StudentAttempt {
   studentUuid    String    @default(uuid()) @db.Char(36)
   studentName    String    @db.VarChar(100)
   studentPhone   String    @db.VarChar(20)
-  studentEmail   String?   @db.VarChar(100)
+  studentEmail   String    @db.VarChar(100)
   batchYear      Int
   language       String    @db.VarChar(50)
   examCode       String    @db.VarChar(20)
@@ -110,7 +110,7 @@ model StudentAttempt {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  @@unique([examId, studentPhone, studentName])
+  @@unique([examId, studentEmail, studentPhone])
   @@map("student_attempts")
 }
 

@@ -11,27 +11,27 @@ const validateCodeSchema = z.object({
   examCode: z.string().min(3).max(20),
 })
 
-function normalizePhone(phone) {
-  const hasPlus = phone.trim().startsWith('+')
-  const digits = phone.replace(/\D/g, '')
-  return `${hasPlus ? '+' : ''}${digits}`
-}
+const studentPhoneSchema = z.string()
+  .trim()
+  .regex(/^\+?[0-9\s().-]+$/, 'Enter a valid phone number')
+  .refine((phone) => {
+    const digits = phone.replace(/\D/g, '')
+    return digits.length >= 7 && digits.length <= 15
+  }, 'Phone number must contain 7 to 15 digits')
 
 const startExamSchema = z.object({
   examCode: z.string().min(3).max(20),
   studentName: z.string().trim().min(2).max(100),
-  studentPhone: z.string()
-    .trim()
-    .regex(/^\+?[0-9\s().-]+$/, 'Enter a valid phone number')
-    .transform(normalizePhone)
-    .refine((phone) => {
-      const digits = phone.replace(/\D/g, '')
-      return digits.length >= 7 && digits.length <= 15
-    }, 'Phone number must contain 7 to 15 digits'),
-  studentEmail: z.preprocess(
-    (email) => email === '' ? undefined : email,
-    z.string().email().optional(),
-  ),
+  studentPhone: studentPhoneSchema,
+  studentEmail: z.string().trim().email().transform((email) => email.toLowerCase()),
+  batchYear: z.union([z.number(), z.string()]),
+})
+
+const checkExamAttemptSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  email: z.string().trim().email().transform((email) => email.toLowerCase()),
+  phone: studentPhoneSchema,
+  batchYear: z.union([z.number(), z.string()]),
 })
 
 const submitExamSchema = z.object({
@@ -42,6 +42,87 @@ const submitExamSchema = z.object({
 // ============================================
 // CONTROLLER FUNCTIONS
 // ============================================
+
+function batchMismatchResponse(res, batchYear) {
+  return res.status(400).json({
+    error: 'BATCH_MISMATCH',
+    message: `This exam is for the ${batchYear} batch only.`,
+  })
+}
+
+function alreadyTakenResponse(res, attempt) {
+  return res.status(409).json({
+    alreadyTaken: true,
+    submittedAt: attempt.submittedAt,
+    score: attempt.score,
+    totalQuestions: attempt.totalQuestions,
+    percentage: Number(attempt.percentage),
+  })
+}
+
+export async function checkExamAttempt(req, res) {
+  try {
+    const validated = checkExamAttemptSchema.parse(req.body)
+    const { slug, examCode } = req.params
+
+    const organization = await prisma.organization.findUnique({
+      where: { slug, isActive: true },
+      select: { id: true },
+    })
+
+    if (!organization) {
+      return res.status(404).json({ error: 'Organization not found' })
+    }
+
+    const exam = await prisma.exam.findFirst({
+      where: {
+        examCode,
+        organizationId: organization.id,
+        isActive: true,
+      },
+      select: { id: true, batchYear: true },
+    })
+
+    if (!exam) {
+      return res.status(404).json({ error: 'Exam not found' })
+    }
+
+    if (Number(validated.batchYear) !== exam.batchYear) {
+      return batchMismatchResponse(res, exam.batchYear)
+    }
+
+    const email = validated.email.trim().toLowerCase()
+    const phone = validated.phone.trim()
+    const existing = await prisma.studentAttempt.findFirst({
+      where: {
+        examId: exam.id,
+        studentEmail: email,
+        studentPhone: phone,
+      },
+      select: {
+        submittedAt: true,
+        score: true,
+        totalQuestions: true,
+        percentage: true,
+      },
+    })
+
+    if (existing) {
+      return alreadyTakenResponse(res, existing)
+    }
+
+    return res.json({ alreadyTaken: false })
+  } catch (error) {
+    console.error('Check exam attempt error:', error)
+
+    if (error instanceof z.ZodError) {
+      return res.status(400).json({ error: 'Invalid input', details: error.errors })
+    }
+    if (respondWithDatabaseUnavailable(res, error)) return
+
+    return res.status(500).json({ error: 'Internal server error' })
+  }
+}
 
 /**
  * Validate Exam Code
@@ -118,6 +199,8 @@ export async function validateExamCode(req, res) {
 export async function startExam(req, res) {
   try {
     const validated = startExamSchema.parse(req.body)
+    const email = validated.studentEmail.trim().toLowerCase()
+    const phone = validated.studentPhone.trim()
 
     // Get organization from URL param if available
     const { slug } = req.params || {}
@@ -171,108 +254,64 @@ export async function startExam(req, res) {
       return res.status(404).json({ error: 'Exam not found' })
     }
 
-    const examAttempts = await prisma.studentAttempt.findMany({
+    if (Number(validated.batchYear) !== exam.batchYear) {
+      return batchMismatchResponse(res, exam.batchYear)
+    }
+
+    const existing = await prisma.studentAttempt.findFirst({
       where: {
         examId: exam.id,
+        studentEmail: email,
+        studentPhone: phone,
       },
-      select: { id: true, studentName: true, studentPhone: true, status: true, score: true, totalQuestions: true, percentage: true, submittedAt: true, startedAt: true, answersJson: true, studentEmail: true },
+      select: {
+        submittedAt: true,
+        score: true,
+        totalQuestions: true,
+        percentage: true,
+      },
     })
 
-    const normalizedPhone = normalizePhone(validated.studentPhone)
-    const matchingPhone = examAttempts.filter(
-      (attempt) => normalizePhone(attempt.studentPhone) === normalizedPhone,
-    )
-    const matchingName = (name) =>
-      name.trim().replace(/\s+/g, ' ').toLocaleLowerCase() ===
-      validated.studentName.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-    const sameStudentAttempt = matchingPhone.find((attempt) => matchingName(attempt.studentName))
-    const phoneConflict = matchingPhone.find((attempt) => !matchingName(attempt.studentName))
-
-    if (phoneConflict) {
-      const message = `This phone number is already registered to ${phoneConflict.studentName}. Contact your organization if this is incorrect.`
-      await prisma.blockedExamAttempt.create({
-        data: {
-          examId: exam.id,
-          studentName: validated.studentName.trim(),
-          studentPhone: normalizedPhone,
-          matchedStudentName: phoneConflict.studentName,
-          reason: 'phone_name_conflict',
-        },
-      })
-      return res.status(409).json({
-        error: message,
-        reason: 'phone_name_conflict',
-      })
-    }
-
-    if (sameStudentAttempt && ['submitted', 'timeout'].includes(sameStudentAttempt.status)) {
-      await prisma.blockedExamAttempt.create({
-        data: {
-          examId: exam.id,
-          studentName: validated.studentName.trim(),
-          studentPhone: normalizedPhone,
-          matchedStudentName: sameStudentAttempt.studentName,
-          reason: 'duplicate_attempt',
-        },
-      })
-      return res.status(403).json({
-        error: 'You have already taken this exam.',
-        attempt: {
-          id: sameStudentAttempt.id,
-          score: sameStudentAttempt.score,
-          totalQuestions: sameStudentAttempt.totalQuestions,
-          percentage: Number(sameStudentAttempt.percentage),
-          status: sameStudentAttempt.status,
-          submittedAt: sameStudentAttempt.submittedAt,
-        },
-      })
-    }
-
-    // Check if there's an in-progress attempt (resume)
-    const inProgressAttempt = sameStudentAttempt?.status === 'in_progress'
-      ? sameStudentAttempt
-      : null
-
-    if (inProgressAttempt) {
-      return res.json({
-        attemptId: inProgressAttempt.id,
-        exam: {
-          id: exam.id,
-          title: exam.title,
-          examCode: exam.examCode,
-          organization: exam.organization.name,
-          organizationSlug: exam.organization.slug,
-          batchYear: exam.batchYear,
-          language: exam.language,
-          timeLimitMinutes: exam.timeLimitMinutes,
-          totalQuestions: exam.totalQuestions,
-        },
-        questions: exam.questions,
-        studentInfo: {
-          name: inProgressAttempt.studentName,
-          phone: inProgressAttempt.studentPhone,
-          email: inProgressAttempt.studentEmail,
-        },
-        answers: inProgressAttempt.answersJson || {},
-        startedAt: inProgressAttempt.startedAt,
-        isResume: true,
-      })
+    if (existing) {
+      return alreadyTakenResponse(res, existing)
     }
 
     // Create new attempt
-    const attempt = await prisma.studentAttempt.create({
-      data: {
-        examId: exam.id,
-        studentName: validated.studentName,
-        studentPhone: validated.studentPhone,
-        studentEmail: validated.studentEmail,
-        batchYear: exam.batchYear,
-        language: exam.language,
-        examCode: exam.examCode,
-        totalQuestions: exam.totalQuestions,
-        status: 'in_progress',
-      },
-    })
+    let attempt
+    try {
+      attempt = await prisma.studentAttempt.create({
+        data: {
+          examId: exam.id,
+          studentName: validated.studentName.trim(),
+          studentPhone: phone,
+          studentEmail: email,
+          batchYear: exam.batchYear,
+          language: exam.language,
+          examCode: exam.examCode,
+          totalQuestions: exam.totalQuestions,
+          status: 'in_progress',
+        },
+      })
+    } catch (error) {
+      if (error.code !== 'P2002') throw error
+
+      const duplicate = await prisma.studentAttempt.findFirst({
+        where: {
+          examId: exam.id,
+          studentEmail: email,
+          studentPhone: phone,
+        },
+        select: {
+          submittedAt: true,
+          score: true,
+          totalQuestions: true,
+          percentage: true,
+        },
+      })
+
+      if (!duplicate) throw error
+      return alreadyTakenResponse(res, duplicate)
+    }
 
     return res.json({
       attemptId: attempt.id,

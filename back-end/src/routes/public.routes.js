@@ -6,6 +6,7 @@ import {
   validateExamCodePublic,
 } from '../controllers/organization-public.controller.js'
 import {
+  checkExamAttempt,
   startExam,
   submitExam,
   getStudentResult,
@@ -29,6 +30,9 @@ router.post('/:slug/validate', validateExamCodePublic)
 // ============================================
 // STUDENT EXAM FLOW (public)
 // ============================================
+
+// Check batch eligibility and prevent a duplicate attempt before starting
+router.post('/:slug/exam/:examCode/check-attempt', checkExamAttempt)
 
 // Start exam (public - no auth needed)
 router.post('/:slug/exam/start', startExam)
