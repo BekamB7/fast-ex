@@ -37,6 +37,10 @@ export default function ExamPage() {
     studentPhone: '',
     studentEmail: '',
   })
+  const [studentBatch, setStudentBatch] = useState('')
+  const [existingAttempt, setExistingAttempt] = useState(null)
+  const [checkingAttempt, setCheckingAttempt] = useState(false)
+  const [startingExam, setStartingExam] = useState(false)
 
   // Exam state
   const [attemptId, setAttemptId] = useState(null)
@@ -97,37 +101,91 @@ export default function ExamPage() {
       setError('Please enter your phone number')
       return
     }
+    if (!studentInfo.studentEmail.trim()) {
+      setError('Please enter your email address')
+      return
+    }
     const phone = studentInfo.studentPhone.trim()
     const phoneDigits = phone.replace(/\D/g, '')
     if (!/^\+?[0-9\s().-]+$/.test(phone) || phoneDigits.length < 7 || phoneDigits.length > 15) {
       setError('Enter a valid phone number with 7 to 15 digits.')
       return
     }
+    if (Number(studentBatch) !== exam.batchYear) {
+      setError(`This exam is for the ${exam.batchYear} batch only.`)
+      return
+    }
 
-    // Start exam
     try {
-      const res = await api.post(`/public/${slug}/exam/start`, {
-        examCode: code,
-        ...studentInfo,
-        studentPhone: `${phone.startsWith('+') ? '+' : ''}${phoneDigits}`,
+      setCheckingAttempt(true)
+      setExistingAttempt(null)
+      const res = await api.post(`/public/${slug}/exam/${code}/check-attempt`, {
+        name: studentInfo.studentName.trim(),
+        email: studentInfo.studentEmail.trim().toLowerCase(),
+        phone,
+        batchYear: Number(studentBatch),
       })
 
-      if (res.data.attemptId) {
-        setAttemptId(res.data.attemptId)
-        setQuestions(res.data.questions)
-        setAnswers(res.data.answers || {})
-        setStartedAt(res.data.startedAt)
-        setTimeLeft(res.data.exam.timeLimitMinutes * 60)
-        setCurrentStep(3) // Move to confirmation
+      if (res.data.alreadyTaken) {
+        setExistingAttempt(res.data)
+        return
       }
+
+      setCurrentStep(3)
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to start exam')
+      const response = err.response
+      if (response?.status === 409 && response.data?.alreadyTaken) {
+        setExistingAttempt(response.data)
+        setError('You have already taken this exam.')
+      } else if (response?.status === 400 && response.data?.error === 'BATCH_MISMATCH') {
+        setError(response.data.message)
+      } else {
+        setError(response?.data?.error || 'Could not verify exam eligibility.')
+      }
+    } finally {
+      setCheckingAttempt(false)
     }
   }
 
-  // Handle start exam (from confirmation)
-  const handleStartExam = () => {
-    setCurrentStep(4)
+  const handleStartExam = async () => {
+    setError('')
+    try {
+      setStartingExam(true)
+      const res = await api.post(`/public/${slug}/exam/start`, {
+        examCode: code,
+        studentName: studentInfo.studentName.trim(),
+        studentEmail: studentInfo.studentEmail.trim().toLowerCase(),
+        studentPhone: studentInfo.studentPhone.trim(),
+        batchYear: Number(studentBatch),
+      })
+
+      setAttemptId(res.data.attemptId)
+      setQuestions(res.data.questions)
+      setAnswers(res.data.answers || {})
+      setStartedAt(res.data.startedAt)
+      setTimeLeft(res.data.exam.timeLimitMinutes * 60)
+      setCurrentStep(4)
+    } catch (err) {
+      const response = err.response
+      if (response?.status === 409 && response.data?.alreadyTaken) {
+        setExistingAttempt(response.data)
+        setCurrentStep(2)
+        setError('You have already taken this exam.')
+      } else if (response?.status === 400 && response.data?.error === 'BATCH_MISMATCH') {
+        setCurrentStep(2)
+        setError(response.data.message)
+      } else {
+        setError(response?.data?.error || 'Failed to start exam')
+      }
+    } finally {
+      setStartingExam(false)
+    }
+  }
+
+  const updateStudentInfo = (field, value) => {
+    setStudentInfo((current) => ({ ...current, [field]: value }))
+    setExistingAttempt(null)
+    setError('')
   }
 
   // Handle answer change
@@ -430,7 +488,7 @@ export default function ExamPage() {
                         className="field-control with-icon"
                         placeholder="Enter your full name"
                         value={studentInfo.studentName}
-                        onChange={(e) => setStudentInfo({ ...studentInfo, studentName: e.target.value })}
+                        onChange={(e) => updateStudentInfo('studentName', e.target.value)}
                         required
                       />
                     </div>
@@ -457,14 +515,14 @@ export default function ExamPage() {
                         minLength={7}
                         maxLength={24}
                         title="Enter a phone number containing 7 to 15 digits"
-                        onChange={(e) => setStudentInfo({ ...studentInfo, studentPhone: e.target.value })}
+                        onChange={(e) => updateStudentInfo('studentPhone', e.target.value)}
                         required
                       />
                     </div>
                   </div>
 
                   <div className="field">
-                    <label>Email (Optional)</label>
+                    <label>Email *</label>
                     <div style={{ position: 'relative' }}>
                       <Mail style={{ 
                         position: 'absolute', 
@@ -480,10 +538,43 @@ export default function ExamPage() {
                         className="field-control with-icon"
                         placeholder="you@example.com"
                         value={studentInfo.studentEmail}
-                        onChange={(e) => setStudentInfo({ ...studentInfo, studentEmail: e.target.value })}
+                        onChange={(e) => updateStudentInfo('studentEmail', e.target.value)}
+                        required
                       />
                     </div>
                   </div>
+
+                  <div className="field">
+                    <label>Batch Year *</label>
+                    <input
+                      type="number"
+                      className="field-control"
+                      value={studentBatch}
+                      onChange={(e) => {
+                        setStudentBatch(e.target.value)
+                        setExistingAttempt(null)
+                        setError('')
+                      }}
+                      required
+                    />
+                    {studentBatch && Number(studentBatch) !== exam?.batchYear && (
+                      <p style={{ color: 'var(--color-destructive)', fontSize: '0.875rem' }}>
+                        This exam is for the {exam.batchYear} batch only.
+                      </p>
+                    )}
+                  </div>
+
+                  {existingAttempt && (
+                    <div role="alert" style={{ background: 'var(--color-secondary)', borderRadius: '0.75rem', padding: '1rem' }}>
+                      <p style={{ fontWeight: '600' }}>You have already taken this exam.</p>
+                      <p>Score: {existingAttempt.score}/{existingAttempt.totalQuestions} ({existingAttempt.percentage}%)</p>
+                      <p>
+                        Submitted: {existingAttempt.submittedAt
+                          ? new Date(existingAttempt.submittedAt).toLocaleString()
+                          : 'No submission time recorded'}
+                      </p>
+                    </div>
+                  )}
 
                   {error && (
                     <p style={{ color: 'var(--color-destructive)', fontSize: '0.875rem' }}>{error}</p>
@@ -502,8 +593,17 @@ export default function ExamPage() {
                       type="submit"
                       className="btn-primary" 
                       style={{ flex: 1, justifyContent: 'center' }}
+                      disabled={
+                        checkingAttempt ||
+                        Boolean(existingAttempt) ||
+                        !studentInfo.studentName.trim() ||
+                        !studentInfo.studentEmail.trim() ||
+                        !studentInfo.studentPhone.trim() ||
+                        !studentBatch ||
+                        Number(studentBatch) !== exam?.batchYear
+                      }
                     >
-                      Continue
+                      {checkingAttempt ? 'Checking...' : 'Continue'}
                       <ChevronRight style={{ width: '1rem', height: '1rem' }} />
                     </button>
                   </div>
@@ -554,12 +654,14 @@ export default function ExamPage() {
                       <span style={{ color: 'var(--color-muted-foreground)' }}>Phone</span>
                       <span style={{ fontWeight: '600' }}>{studentInfo.studentPhone}</span>
                     </div>
-                    {studentInfo.studentEmail && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span style={{ color: 'var(--color-muted-foreground)' }}>Email</span>
-                        <span style={{ fontWeight: '600' }}>{studentInfo.studentEmail}</span>
-                      </div>
-                    )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--color-muted-foreground)' }}>Email</span>
+                      <span style={{ fontWeight: '600' }}>{studentInfo.studentEmail}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--color-muted-foreground)' }}>Batch Year</span>
+                      <span style={{ fontWeight: '600' }}>{studentBatch}</span>
+                    </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: 'var(--color-muted-foreground)' }}>Time Limit</span>
                       <span style={{ fontWeight: '600' }}>{exam?.timeLimitMinutes} minutes</span>
@@ -599,9 +701,10 @@ export default function ExamPage() {
                   <button 
                     className="btn-primary" 
                     onClick={handleStartExam}
+                    disabled={startingExam}
                     style={{ flex: 2, justifyContent: 'center' }}
                   >
-                    Start Exam
+                    {startingExam ? 'Starting...' : 'Start Exam'}
                     <ChevronRight style={{ width: '1rem', height: '1rem' }} />
                   </button>
                 </div>

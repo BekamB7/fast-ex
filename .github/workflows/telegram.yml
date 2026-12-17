@@ -3,7 +3,12 @@ name: Telegram Notification
 on:
   push:
     branches:
+      - master
       - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   notify:
@@ -11,36 +16,73 @@ jobs:
 
     steps:
       - name: Send Telegram notification
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          COMMIT_MSG="${{ github.event.head_commit.message }}"
-
-          if [ -z "$COMMIT_MSG" ]; then
-            COMMIT_MSG="Manual push / update"
+          if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
+            echo "::error::TELEGRAM_BOT_TOKEN is not configured"
+            exit 1
           fi
 
-          MESSAGE="🚀 <b>fast-ex Deployment</b>
-          
-          ━━━━━━━━━━━━━━━━━━━━━━
-          🟢 <b>Status:</b> SUCCESS
-          ━━━━━━━━━━━━━━━━━━━━━━
-          
-          👤 <b>Author:</b> <code>${{ github.actor }}</code>
-          🌿 <b>Branch:</b> <code>${{ github.ref_name }}</code>
-          
-          📝 <b>Commit Message:</b>
-          <code>${COMMIT_MSG}</code>
-          
-          🔗 <b>Repository:</b>
-          <a href='https://github.com/${{ github.repository }}'>Open Repo</a>
-          
-          📌 <b>Commit:</b>
-          <a href='https://github.com/${{ github.repository }}/commit/${{ github.sha }}'>View Changes</a>
-          
-          ━━━━━━━━━━━━━━━━━━━━━━
-          ⚡️ fast-ex CI/CD Pipeline"
+          if [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "::error::TELEGRAM_CHAT_ID is not configured"
+            exit 1
+          fi
 
-          curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
-            -d "chat_id=${{ secrets.TELEGRAM_CHAT_ID }}" \
-            -d "parse_mode=HTML" \
-            -d "disable_web_page_preview=true" \
-            --data-urlencode "text=${MESSAGE}"
+          python3 - <<'PY'
+          import html
+          import json
+          import os
+          import urllib.request
+
+          commit_message = os.environ.get("COMMIT_MESSAGE", "").strip()
+          if not commit_message:
+              commit_message = "Manual push / update"
+
+          actor = os.environ["GITHUB_ACTOR"]
+          branch = os.environ["GITHUB_REF_NAME"]
+          repository = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          repository_url = f"https://github.com/{repository}"
+
+          message = (
+              "🚀 <b>fast-ex Push Notification</b>\n\n"
+              "━━━━━━━━━━━━━━━━━━━━━━\n"
+              "🟢 <b>Status:</b> SUCCESS\n"
+              "━━━━━━━━━━━━━━━━━━━━━━\n\n"
+              f"👤 <b>Author:</b> <code>{html.escape(actor)}</code>\n"
+              f"🌿 <b>Branch:</b> <code>{html.escape(branch)}</code>\n\n"
+              "📝 <b>Commit Message:</b>\n"
+              f"<code>{html.escape(commit_message)}</code>\n\n"
+              "🔗 <b>Repository:</b>\n"
+              f"<a href='{repository_url}'>Open Repo</a>\n\n"
+              "📌 <b>Commit:</b>\n"
+              f"<a href='{repository_url}/commit/{sha}'>View Changes</a>\n\n"
+              "━━━━━━━━━━━━━━━━━━━━━━\n"
+              "⚡️ fast-ex CI/CD Pipeline"
+          )
+
+          payload = json.dumps({
+              "chat_id": os.environ["TELEGRAM_CHAT_ID"],
+              "text": message,
+              "parse_mode": "HTML",
+              "disable_web_page_preview": True,
+          }).encode("utf-8")
+
+          request = urllib.request.Request(
+              f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendMessage",
+              data=payload,
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+
+          with urllib.request.urlopen(request, timeout=30) as response:
+              result = json.load(response)
+
+          if not result.get("ok"):
+              raise RuntimeError(result)
+
+          print("Telegram notification sent successfully")
+          PY
